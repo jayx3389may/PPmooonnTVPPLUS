@@ -52,12 +52,31 @@ jobs:
             exit 0
           fi
 
-          # 5. 合併上游最新代碼（若工作流配置衝突，自動保留本倉庫嘅 .github/workflows 版本）
+          # 5. 合併上游最新代碼，但 .github/workflows 一律保留本倉庫版本。
+          #    GITHUB_TOKEN 冇權限推送 workflow 檔案改動，上游一改 workflow，
+          #    成個 merge push 就會俾 GitHub 拒絕，所以 merge 完要還原返。
           echo "檢測到上游有更新，開始合併..."
-          if ! git merge upstream/main --no-edit; then
-            echo "⚠️ 檢測到配置文件衝突，正在自動保留本倉庫嘅 .github/workflows 自定義配置..."
-            git checkout --ours .github/workflows/
-            git add .github/workflows/
+          git merge --no-commit --no-ff upstream/main || true
+
+          # workflows 以外有衝突就停低，唔好亂 commit 半成品
+          CONFLICTS=$(git diff --name-only --diff-filter=U | grep -v '^\.github/workflows/' || true)
+          if [ -n "$CONFLICTS" ]; then
+            echo "❌ 以下檔案有 merge 衝突，要人手處理："
+            echo "$CONFLICTS"
+            git merge --abort || true
+            exit 1
+          fi
+
+          # 還原 workflows 做 merge 之前嘅版本（包括刪走上游新增嘅 workflow 檔）
+          git restore --source=HEAD --staged --worktree -- .github/workflows/ || true
+          git diff --cached --name-only -- .github/workflows/ | while read -r f; do
+            git rm -f --cached --ignore-unmatch -- "$f" >/dev/null 2>&1 || true
+            rm -f -- "$f"
+          done
+          # 上游刪走嘅 workflow 檔，restore 之後可能未入 index，補返
+          git add -A -- .github/workflows/
+
+          if [ -f .git/MERGE_HEAD ]; then
             git commit -m "chore: merge upstream/main and keep custom workflows"
           fi
 
